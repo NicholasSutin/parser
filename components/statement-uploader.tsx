@@ -3,7 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { FileText, UploadCloud, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ApprovalPanel } from "@/components/approval-panel";
 import { UnderwritingTimeline } from "@/components/underwriting-timeline";
@@ -30,7 +30,7 @@ function formatSize(bytes: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function StatementUploader() {
+export function StatementUploader({ sampleFiles }: { sampleFiles?: File[] }) {
   const [files, setFiles] = useState<QueuedFile[]>([]);
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,6 +43,25 @@ export function StatementUploader() {
   const [decision, setDecision] = useState<ScorecardResult | null>(null);
   const [review, setReview] = useState<ReviewView | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (sampleFiles && sampleFiles.length > 0) {
+      setFiles(
+        sampleFiles.map((file) => ({
+          id: crypto.randomUUID(),
+          file,
+          status: "ready" as UploadStatus,
+        })),
+      );
+      setPhase("idle");
+      setEvents([]);
+      setPerFile([]);
+      setAggregate(null);
+      setDecision(null);
+      setReview(null);
+      setError(null);
+    }
+  }, [sampleFiles]);
 
   function addFiles(list: FileList | null) {
     if (!list) return;
@@ -99,11 +118,8 @@ export function StatementUploader() {
     }
   }
 
-  async function streamRun(runId: string) {
-    const res = await fetch(`/api/applications?runId=${encodeURIComponent(runId)}`);
-    if (!res.ok || !res.body) throw new Error(`Stream failed (${res.status})`);
-
-    const reader = res.body.getReader();
+  async function readStream(body: ReadableStream<Uint8Array>) {
+    const reader = body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
 
@@ -133,24 +149,22 @@ export function StatementUploader() {
     setAggregate(null);
     setDecision(null);
     setReview(null);
+    setApplicationId(null);
     setFiles((prev) => prev.map((f) => ({ ...f, status: "parsing" })));
 
     try {
       const form = new FormData();
       for (const f of files) form.append("files", f.file, f.file.name);
 
+      // The POST response body IS the NDJSON progress stream.
       const res = await fetch("/api/applications", { method: "POST", body: form });
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body?.error ?? `Upload failed (${res.status})`);
       }
-      const { applicationId: appId, runId } = (await res.json()) as {
-        applicationId: string;
-        runId: string;
-      };
-      setApplicationId(appId);
+      setApplicationId(res.headers.get("x-application-id"));
 
-      await streamRun(runId);
+      await readStream(res.body);
       setPhase((p) => (p === "awaiting" ? "awaiting" : "done"));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
@@ -261,7 +275,16 @@ export function StatementUploader() {
       {phase === "awaiting" && applicationId && (
         <ApprovalPanel
           applicationId={applicationId}
-          onResolved={() => setPhase("running")}
+          onResolved={(result) => {
+            setDecision({
+              score: result.score,
+              decision: result.decision,
+              reasons: result.reasons,
+              maxOffer: result.maxOffer,
+              fundingEstimate: result.fundingEstimate,
+            });
+            setPhase("done");
+          }}
         />
       )}
 

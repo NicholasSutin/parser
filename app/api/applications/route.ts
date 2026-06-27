@@ -1,16 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { start, getRun } from "workflow/api";
 
 import { createClient } from "@/lib/supabase/server";
-import { underwritingWorkflow, type WorkflowFile } from "@/workflows/underwriting";
+import {
+  runUnderwriting,
+  type UnderwritingFile,
+} from "@/lib/underwriting/run";
+import type { ProgressEvent } from "@/lib/underwriting/progress";
 
 // LlamaExtract polling can run for a while; give the route room.
 export const maxDuration = 300;
 
 /**
  * POST /api/applications
- * Auth → store uploaded statements in Supabase Storage → start the durable
- * underwriting workflow. Returns the application + run id for streaming.
+ * Auth → store uploaded statements → run the underwriting pipeline, streaming
+ * NDJSON progress events back in the response body. The application id is
+ * returned in the `x-application-id` header.
  */
 export async function POST(request: NextRequest) {
   const supabase = await createClient();
@@ -26,7 +30,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "No files provided." }, { status: 400 });
   }
 
-  // Create the application row (RLS: user_id = auth.uid()).
   const { data: app, error: insertError } = await supabase
     .from("applications")
     .insert({ user_id: userId, status: "PROCESSING" })
@@ -41,7 +44,7 @@ export async function POST(request: NextRequest) {
   const applicationId = app.id as string;
 
   // Upload originals to  statements/<user_id>/<application_id>/<name>.
-  const files: WorkflowFile[] = [];
+  const files: UnderwritingFile[] = [];
   for (const file of uploads) {
     const path = `${userId}/${applicationId}/${crypto.randomUUID()}-${file.name}`;
     const { error: uploadError } = await supabase.storage
@@ -56,38 +59,36 @@ export async function POST(request: NextRequest) {
     files.push({ path, name: file.name });
   }
 
-  // Kick off the durable workflow (returns immediately).
-  const run = await start(underwritingWorkflow, [applicationId, userId, files]);
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const emit = (event: ProgressEvent) => {
+        controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+      };
+      try {
+        await runUnderwriting(applicationId, userId, files, emit);
+      } catch (e) {
+        await supabase
+          .from("applications")
+          .update({ status: "FAILED" })
+          .eq("id", applicationId);
+        emit({
+          step: "Error",
+          status: "error",
+          message: e instanceof Error ? e.message : "Underwriting failed.",
+          at: Date.now(),
+        });
+      } finally {
+        controller.close();
+      }
+    },
+  });
 
-  await supabase
-    .from("applications")
-    .update({ run_id: run.runId })
-    .eq("id", applicationId);
-
-  return NextResponse.json({ applicationId, runId: run.runId });
-}
-
-/**
- * GET /api/applications?runId=...
- * Streams the workflow's live progress events to the client.
- */
-export async function GET(request: NextRequest) {
-  const supabase = await createClient();
-  const { data: claims, error: authError } = await supabase.auth.getClaims();
-  if (authError || !claims?.claims) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const runId = request.nextUrl.searchParams.get("runId");
-  if (!runId) {
-    return NextResponse.json({ error: "Missing runId" }, { status: 400 });
-  }
-
-  const stream = getRun(runId).getReadable();
   return new Response(stream, {
     headers: {
-      "Content-Type": "application/x-ndjson; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
+      "content-type": "application/x-ndjson; charset=utf-8",
+      "cache-control": "no-cache, no-transform",
+      "x-application-id": applicationId,
     },
   });
 }

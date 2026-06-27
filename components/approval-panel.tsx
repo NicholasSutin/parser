@@ -3,17 +3,21 @@
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { ScorecardResult } from "@/lib/underwriting/scorecard";
+
+export type DecisionResult = { ok: true } & ScorecardResult;
 
 /**
- * Human-in-the-loop control for a REFER application. Approving/declining resumes
- * the suspended workflow via the decision route.
+ * Human-in-the-loop control for a REFER application. Approving/declining applies
+ * the decision to the application row via the decision route.
  */
+
 export function ApprovalPanel({
   applicationId,
   onResolved,
 }: {
   applicationId: string;
-  onResolved?: (approved: boolean) => void;
+  onResolved?: (result: DecisionResult) => void;
 }) {
   const [submitting, setSubmitting] = useState<null | "approve" | "decline">(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,11 +31,11 @@ export function ApprovalPanel({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ approved }),
       });
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
         throw new Error(body?.error ?? `Request failed (${res.status})`);
       }
-      onResolved?.(approved);
+      onResolved?.(body as DecisionResult);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Something went wrong.");
       setSubmitting(null);

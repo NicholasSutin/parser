@@ -81,8 +81,12 @@ export function deriveMetrics(
     periodEnd: extracted.statement_period_end,
     beginningBalance: extracted.beginning_balance,
     endingBalance: extracted.ending_balance,
+    // Treat a missing/zero stated ADB as "not reported" and compute from the
+    // running balances instead (an active account's ADB is never truly 0).
     averageDailyBalance:
-      extracted.average_daily_balance ?? averageFromRunningBalances(txns),
+      extracted.average_daily_balance && extracted.average_daily_balance > 0
+        ? extracted.average_daily_balance
+        : averageFromRunningBalances(txns),
     totalDeposits: extracted.total_deposits ?? computedDeposits,
     depositCount: extracted.deposit_count ?? deposits.length,
     totalWithdrawals: extracted.total_withdrawals ?? computedWithdrawals,

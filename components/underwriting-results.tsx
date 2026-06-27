@@ -71,6 +71,24 @@ export function UnderwritingResults({
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
+            {decision.fundingEstimate && decision.fundingEstimate.typical > 0 && (
+              <div className="rounded-md border bg-muted/30 p-3">
+                <p className="text-xs text-foreground/60">
+                  Typical funding for this profile
+                </p>
+                <p className="text-lg font-semibold tabular-nums">
+                  {money(decision.fundingEstimate.typical)}
+                  <span className="ml-2 text-sm font-normal text-foreground/60">
+                    (commonly {money(decision.fundingEstimate.low)}–
+                    {money(decision.fundingEstimate.high)})
+                  </span>
+                </p>
+                <p className="mt-1 text-xs text-foreground/50">
+                  Market estimate based on cash flow — typically 0.5–1.5× monthly deposits,
+                  risk-adjusted. Independent of the decision above.
+                </p>
+              </div>
+            )}
             <ul className="list-disc pl-5 text-sm text-foreground/80">
               {decision.reasons.map((r, i) => (
                 <li key={i}>{r}</li>

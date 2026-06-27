@@ -8,15 +8,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Underwriting pipeline
 
-A single durable **Workflow DevKit** workflow (`workflows/underwriting.ts`, `workflow` package) orchestrates the whole thing as `"use step"` units (steps have full Node access; the `"use workflow"` orchestrator only stitches them together):
+A plain async pipeline in `lib/underwriting/run.ts` (`runUnderwriting()`, `server-only`) does the whole thing and emits NDJSON `ProgressEvent`s via an `emit` callback. (An earlier version used the Vercel Workflow DevKit, but it was dropped — its Vercel queue transport bundles native/dynamic-`require` deps that Next 16 Turbopack can't load in the step route.)
 
-1. **Extract** — one step per file: download from Supabase Storage → **LlamaExtract** (`client.extract.create` with the Zod schema in `lib/llama/bank-statement-schema.ts`, `extraction_target: "per_doc"`, `tier: "agentic"`, citations + confidence) → `deriveMetrics` (`lib/underwriting/derive.ts`, reconciles stated vs. computed) → persist a `statements` row.
+1. **Extract** — one task per file (run with `Promise.all`): download from Supabase Storage → **LlamaExtract** (`client.extract.create` with the Zod schema in `lib/llama/bank-statement-schema.ts`, `extraction_target: "per_doc"`, `tier: "agentic"`, citations + confidence) → `deriveMetrics` (`lib/underwriting/derive.ts`, reconciles stated vs. computed) → persist a `statements` row.
 2. **Aggregate + score** — `combineStatements` (`lib/underwriting/aggregate.ts`) then the **deterministic** `score()` scorecard (`lib/underwriting/scorecard.ts`) — the source of truth for the decision.
 3. **AI second pass (advisory)** — `lib/ai/review.ts` `generateObject` via **Cloudflare AI Gateway → Workers AI** (`lib/ai/gateway.ts`, AI SDK openai-compatible provider pointed at the `workers-ai/v1` gateway URL; degrades to a no-op if unconfigured or the model call fails). Never overrides the rules. All env + model selection is centralized in `lib/config/` (`index.ts` reads env; `models.ts` is the Workers AI model registry).
-4. **Human-in-the-loop** — REFER (or AI/rules disagreement) suspends on `createHook(\`approval-${id}\`)`; the underwriter resumes it via `POST /api/applications/[id]/decision` → `resumeHook`.
-5. **Live progress** — steps stream NDJSON `ProgressEvent`s via `getWritable()`; the UI reads them from `GET /api/applications?runId=`.
+4. **Human-in-the-loop** — REFER (or AI/rules disagreement) leaves the application in `status = REFER`; an underwriter finalizes it later via `POST /api/applications/[id]/decision`, which applies the decision + offer directly to the row. (Human-in-the-loop is Supabase state, not a suspended function.)
+5. **Live progress** — the events are streamed straight back as the body of the `POST /api/applications` response (NDJSON); the client reads `res.body`.
 
-Entry: `POST /api/applications` (auth, store files, `start()` the workflow). Workflow steps write to Supabase with the **service-role** admin client (`lib/supabase/admin.ts`, `SUPABASE_SECRET_KEY`) since they run without the user's cookies — always setting `user_id` explicitly. Schema + RLS + the private `statements` bucket live in `supabase/migrations/`. `next.config.ts` is wrapped with `withWorkflow()`, and `proxy.ts`'s matcher excludes `.well-known/workflow/` (WDK internals must not be intercepted). Resend is installed but not yet used.
+Entry: `POST /api/applications` (auth, store files, then stream `runUnderwriting`). The pipeline writes to Supabase with the **service-role** admin client (`lib/supabase/admin.ts`, `SUPABASE_SECRET_KEY`) — always setting `user_id` explicitly. Schema + RLS + the private `statements` bucket live in `supabase/migrations/`. Resend is installed but not yet used.
 
 ## Commands
 

@@ -1,16 +1,8 @@
-import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
-import { createClient } from "@/lib/supabase/server";
-import { StatementUploader } from "@/components/statement-uploader";
+import ProtectedContent from "./protected-content";
 
-export default async function ProtectedPage() {
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.getClaims();
-
-  if (error || !data?.claims) {
-    redirect("/auth/login");
-  }
-
+export default function ProtectedPage() {
   return (
     <div className="flex-1 w-full flex flex-col gap-8">
       <div className="flex flex-col gap-2">
@@ -21,7 +13,9 @@ export default async function ProtectedPage() {
           get an SMB lending decision.
         </p>
       </div>
-      <StatementUploader />
+      <Suspense fallback={<div>Loading...</div>}>
+        <ProtectedContent />
+      </Suspense>
     </div>
   );
 }
