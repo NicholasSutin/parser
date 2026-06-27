@@ -18,7 +18,7 @@ export default function ProtectedLayout({
           <div className="w-full max-w-5xl flex justify-between items-center p-3 px-5 text-sm">
             <Link href={"/"} className="flex items-center gap-2 font-semibold">
               <FileText className="size-5" />
-              Main Capital Parser
+              Statement Parser
             </Link>
             {!hasEnvVars ? (
               <EnvVarWarning />
@@ -34,7 +34,7 @@ export default function ProtectedLayout({
         </div>
 
         <footer className="w-full flex items-center justify-center border-t mx-auto text-center text-xs gap-8 py-16">
-          <p>Main Capital — internal document tooling</p>
+          <p>Internal document tooling</p>
           <ThemeSwitcher />
         </footer>
       </div>

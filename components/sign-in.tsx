@@ -72,13 +72,13 @@ export function SignIn({ heroImageSrc }: { heroImageSrc?: string }) {
     <SignInPage
       title={
         <span className="font-light text-foreground tracking-tighter">
-          Welcome to Main Capital Parser
+          What are you waiting for?
         </span>
       }
       description={
         mode === "signin"
-          ? "Sign in to upload statements and turn financial documents into structured data."
-          : "Create an account to upload statements and turn financial documents into structured data."
+          ? "Sign in to see how much funding your business could qualify for."
+          : "Create an account to see how much funding your business could get."
       }
       heroImageSrc={heroImageSrc}
       error={error}
